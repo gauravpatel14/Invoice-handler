@@ -1,0 +1,896 @@
+{
+  "name": "Case Study 144 - Invoice Extraction & Approval (n8n v2)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "includeSpamTrash": false,
+          "readStatus": "unread",
+          "sender": ""
+        },
+        "options": {
+          "dataPropertyAttachmentsPrefixName": "attachment",
+          "downloadAttachments": true
+        }
+      },
+      "id": "08d45882-5090-4fee-a021-a7549894a6bb",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        80,
+        176
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "pLJR9H6OuK99kkCe",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst newItems = [];\nfor (const item of items) {\n  if (!item.binary || Object.keys(item.binary).length === 0) continue;\n  for (const key of Object.keys(item.binary)) {\n    const newItem = { json: { ...item.json }, binary: {} };\n    newItem.json.fileName = item.binary[key].fileName || `${key}.pdf`;\n    newItem.json.mimeType = item.binary[key].mimeType || 'application/pdf';\n    newItem.binary.data = item.binary[key];\n    newItems.push(newItem);\n  }\n}\nreturn newItems;"
+      },
+      "id": "dbabaa6c-a78a-46f4-b4ec-144e2b2e5794",
+      "name": "Split Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "58d45dec-a8b2-45d8-83e9-b1df8be17b95",
+              "leftValue": "={{ $json.mimeType }}",
+              "rightValue": "pdf",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5ada672e-c91e-4d61-a56e-9cbe4fe96e11",
+      "name": "Filter PDF",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        608,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst items = $input.all();\nconst out = [];\nconst DEFAULT_KNOWN_INVOICES = ['INV-2026-0990', 'INV-2026-1005'];\nconst DEFAULT_PO_AMOUNTS = { 'PO-881': 11800, 'PO-882': 25000 };\nconst HIGH_VALUE_THRESHOLD = 50000;\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  let fileHash = '';\n  try {\n    const buf = await this.helpers.getBinaryDataBuffer(i, 'data');\n    fileHash = crypto.createHash('sha256').update(buf).digest('hex');\n  } catch (e) { fileHash = 'hash_unavailable'; }\n  out.push({ json: {...item.json, file_hash: fileHash, high_value_threshold: HIGH_VALUE_THRESHOLD,\n    known_invoices: DEFAULT_KNOWN_INVOICES, known_pos: DEFAULT_PO_AMOUNTS},\n    binary: item.binary, pairedItem: {item: i} });\n}\nreturn out;"
+      },
+      "id": "100e5a8a-121b-4473-866a-ce1af5cdcdde",
+      "name": "Prepare Audit & Rules Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.fileName }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1MJgxEfXDvLlgD_wqSbQSlq71I8MsLXnL",
+          "cachedResultName": "Supplier Invoices",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/1MJgxEfXDvLlgD_wqSbQSlq71I8MsLXnL"
+        },
+        "options": {}
+      },
+      "id": "21e1b8ba-e263-4cb7-8d28-3b4ed101728d",
+      "name": "Archive PDF to Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1184,
+        176
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "X4Et9ViTATKFSF8N",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.ocr.space/parse/image",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "isTable",
+              "value": "true"
+            },
+            {
+              "name": "OCREngine",
+              "value": "2"
+            },
+            {
+              "name": "filetype",
+              "value": "PDF"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ee806606-8675-490c-9b5e-cf1c365bdb41",
+      "name": "OCR.space Extract Text",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1568,
+        176
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpTemplatedCustomAuth": {
+          "id": "XZZiGXN7fVfLW7VU",
+          "name": "OCR.space API Key (Gaurav P)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an invoice data extraction specialist for small business accounting.\nExtract invoice details strictly from the provided document text and return ONLY a single valid JSON object (no markdown fences, no commentary).\n\nJSON Schema:\n{\n  \"invoice_summary\": {\n    \"supplier_name\": \"Supplier/vendor name\",\n    \"invoice_number\": \"Unique invoice number\",\n    \"order_number\": \"Purchase order / order number if present\",\n    \"invoice_date\": \"Date in YYYY-MM-DD format if possible\",\n    \"subtotal\": 0,\n    \"tax_amount\": 0,\n    \"total_amount\": 0,\n    \"currency\": \"3-letter code like INR, USD, EUR\",\n    \"extraction_confidence\": 0.95,\n    \"legibility_notes\": \"Any blur, missing fields, or layout notes\"\n  },\n  \"invoice_items\": [\n    {\n      \"product_code\": \"Item/SKU code\",\n      \"product_name\": \"Description\",\n      \"quantity\": 1,\n      \"unit_price\": 0,\n      \"line_total\": 0\n    }\n  ]\n}\n\nRules:\n1. Never invent or guess missing values; use empty string \"\" for missing text and 0 for missing numbers.\n2. Return plain numbers without currency symbols or commas.\n3. Include all line items.\n4. The document text is tab-separated. Each line item row has these columns in order: Code, Description, Quantity, Unit Price, Line Total. Read quantity ONLY from the Quantity column. Digits inside the description (for example \"4-Socket\", \"(3m)\", \"Pack of 12\", \"90x60 cm\") are part of the product name and are NOT the quantity.\n5. For every line item, quantity multiplied by unit_price should equal line_total. If it does not, re-read that row and copy the three numbers exactly as printed. Never output quantity 0 for a row that has a non-zero line_total.\n\nDocument Text:\n{{ Array.isArray($json.ParsedResults) ? $json.ParsedResults.map(p => p.ParsedText || '').join('\\n\\n') : '' }}",
+        "options": {
+          "systemMessage": "You are an invoice data extraction specialist for small business accounting. Extract only what is in the provided document text and reply with a single valid JSON object, no markdown fences and no commentary."
+        }
+      },
+      "id": "8e070502-e4dd-4809-9ad6-c9f8da981c38",
+      "name": "Extract Invoice Data with AI",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        1888,
+        192
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst newItems = [];\nconst TOL = 0.05;\nconst execId = String($execution.id);\nconst configAll = $('Prepare Audit & Rules Config').all();\nlet archiveAll = [];\ntry { archiveAll = $('Archive PDF to Drive').all(); } catch (e) { archiveAll = []; }\nlet ocrAll = [];\ntry { ocrAll = $('OCR.space Extract Text').all(); } catch (e) { ocrAll = []; }\nconst toNum = (v) => {\n  if (v === undefined || v === null || v === '') return 0;\n  if (typeof v === 'number') return v;\n  const s = String(v);\n  if (!/\\d/.test(s)) return NaN;\n  const n = Number(s.replace(/[^0-9.\\-]/g, ''));\n  return Number.isFinite(n) ? n : NaN;\n};\nconst safe = (n) => (Number.isFinite(n) ? n : 0);\nconst ocrRowsByCode = (ocrItem) => {\n  const rows = {};\n  const results = ocrItem?.json?.ParsedResults;\n  const text = Array.isArray(results) ? results.map(p => p.ParsedText || '').join('\\n') : '';\n  for (const line of text.split(/\\r?\\n/)) {\n    const cells = line.split('\\t').map(c => c.trim()).filter(c => c.length);\n    if (cells.length < 5) continue;\n    const code = cells[0].toUpperCase();\n    const qty = toNum(cells[cells.length - 3]);\n    const unit = toNum(cells[cells.length - 2]);\n    const total = toNum(cells[cells.length - 1]);\n    if (![qty, unit, total].every(Number.isFinite) || qty <= 0) continue;\n    if (Math.abs(qty * unit - total) > TOL) continue;\n    rows[code] = { quantity: qty, unit_price: unit, line_total: total };\n  }\n  return rows;\n};\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  const configNode = configAll[i]?.json || {};\n  const archiveNode = archiveAll[i]?.json || {};\n  const knownInvoices = Array.isArray(configNode.known_invoices) ? configNode.known_invoices : [];\n  const knownPos = (configNode.known_pos && typeof configNode.known_pos === 'object') ? configNode.known_pos : {};\n  const highValueThreshold = Number(configNode.high_value_threshold ?? 50000);\n  const rawOutput = item.json.output ?? item.json.text ?? '';\n  let parsed = null;\n  let parseError = '';\n  try {\n    const cleaned = String(rawOutput).replace(/```json\\s*|```/gi, '').trim();\n    parsed = JSON.parse(cleaned);\n  } catch (e) {\n    parseError = 'INVALID_JSON_OUTPUT';\n    parsed = { invoice_summary: { supplier_name: '', invoice_number: '', order_number: '', invoice_date: '',\n      subtotal: 0, tax_amount: 0, total_amount: 0, currency: '', extraction_confidence: 0,\n      legibility_notes: parseError }, invoice_items: [] };\n  }\n  const summary = (parsed && parsed.invoice_summary) || {};\n  const supplierName = String(summary.supplier_name ?? '').trim();\n  const invoiceNumber = String(summary.invoice_number ?? '').trim();\n  const orderNumber = String(summary.order_number ?? '').trim();\n  const invoiceDate = String(summary.invoice_date ?? '').trim();\n  const currency = String(summary.currency ?? '').trim();\n  const subtotalRaw = toNum(summary.subtotal);\n  const taxRaw = toNum(summary.tax_amount);\n  const totalRaw = toNum(summary.total_amount);\n  const confRaw = (summary.extraction_confidence === undefined || summary.extraction_confidence === null || summary.extraction_confidence === '') ? NaN : toNum(summary.extraction_confidence);\n  const rawItems = Array.isArray(parsed && parsed.invoice_items) ? parsed.invoice_items : [];\n  const itemsRaw = rawItems.map(li => ({\n    product_code: String(li?.product_code ?? '').trim(), product_name: String(li?.product_name ?? '').trim(),\n    quantity: toNum(li?.quantity), unit_price: toNum(li?.unit_price), line_total: toNum(li?.line_total)\n  }));\n  const badFields = [];\n  if (Number.isNaN(subtotalRaw)) badFields.push('subtotal');\n  if (Number.isNaN(taxRaw)) badFields.push('tax_amount');\n  if (Number.isNaN(totalRaw)) badFields.push('total_amount');\n  itemsRaw.forEach((r, idx) => {\n    ['quantity', 'unit_price', 'line_total'].forEach(f => {\n      if (Number.isNaN(r[f])) badFields.push(`item${idx + 1}.${f}`);\n    });\n  });\n  const subtotal = safe(subtotalRaw);\n  const taxAmount = safe(taxRaw);\n  const totalAmount = safe(totalRaw);\n  const confidence = safe(confRaw);\n  const cleanItems = itemsRaw.map(r => ({ product_code: r.product_code, product_name: r.product_name,\n    quantity: safe(r.quantity), unit_price: safe(r.unit_price), line_total: safe(r.line_total) }));\n  const ocrRows = ocrRowsByCode(ocrAll[i]);\n  const corrections = [];\n  cleanItems.forEach(row => {\n    const src = ocrRows[String(row.product_code).toUpperCase()];\n    if (!src) return;\n    ['quantity', 'unit_price', 'line_total'].forEach(f => {\n      if (Math.abs(row[f] - src[f]) > TOL) {\n        corrections.push(`${row.product_code}.${f}: ${row[f]} -> ${src[f]}`);\n        row[f] = src[f];\n      }\n    });\n  });\n  const reasons = [];\n  if (parseError) reasons.push(parseError);\n  if (badFields.length) reasons.push(`INVALID_NUMERIC_FIELD[${badFields.join('|')}]`);\n  if (!supplierName || !invoiceNumber || totalAmount <= 0) reasons.push('MISSING_REQUIRED_FIELDS');\n  if (Math.abs((subtotal + taxAmount) - totalAmount) > TOL) reasons.push('MATH_MISMATCH_SUBTOTAL_TAX_TOTAL');\n  if (cleanItems.length > 0 && subtotal > 0) {\n    const itemsSum = cleanItems.reduce((acc, row) => acc + row.line_total, 0);\n    if (Math.abs(itemsSum - subtotal) > TOL) reasons.push('LINE_ITEMS_SUM_MISMATCH');\n  }\n  const badLines = [];\n  cleanItems.forEach((row, idx) => {\n    if (Math.abs(row.quantity * row.unit_price - row.line_total) > TOL) badLines.push(row.product_code || row.product_name || `item${idx + 1}`);\n  });\n  if (badLines.length) reasons.push(`LINE_ITEM_MATH_MISMATCH[${badLines.join('|')}]`);\n  if (confidence < 0.75) reasons.push('LOW_EXTRACTION_CONFIDENCE');\n  if (invoiceNumber && knownInvoices.includes(invoiceNumber)) reasons.push('DUPLICATE_INVOICE_NUMBER');\n  if (orderNumber && Object.prototype.hasOwnProperty.call(knownPos, orderNumber)) {\n    const expectedPoAmount = Number(knownPos[orderNumber]);\n    if (Math.abs(expectedPoAmount - totalAmount) > TOL) reasons.push('PO_AMOUNT_MISMATCH');\n  }\n  if (totalAmount > highValueThreshold) reasons.push('HIGH_VALUE_APPROVAL_REQUIRED');\n  const isException = reasons.length > 0;\n  const status = isException ? 'EXCEPTION_PENDING_APPROVAL' : 'APPROVED_FOR_ACCOUNTING';\n  const invoiceId = items.length > 1 ? `${execId}-${i + 1}` : execId;\n  newItems.push({ json: { invoice_id: invoiceId, email_message_id: configNode.id || '', file_name: configNode.fileName || '',\n    file_hash: configNode.file_hash || '', google_drive_link: archiveNode.webViewLink || archiveNode.id || '',\n    status, is_exception: isException, exception_reasons: reasons, exception_summary: reasons.length ? reasons.join(', ') : 'NONE',\n    llm_corrections: corrections, parsed_data: {\n      invoice_summary: { supplier_name: supplierName, invoice_number: invoiceNumber, order_number: orderNumber,\n        invoice_date: invoiceDate, subtotal, tax_amount: taxAmount, total_amount: totalAmount, currency,\n        extraction_confidence: confidence, legibility_notes: String(summary.legibility_notes ?? '').trim() },\n      invoice_items: cleanItems } }, pairedItem: { item: i } });\n}\nreturn newItems;"
+      },
+      "id": "3ed84352-63a8-4a9c-a8b1-acd086000293",
+      "name": "Parse, Clean, and Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a1b2c3d4-1111-2222-3333-444455556666",
+              "leftValue": "={{ $json.is_exception }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "07c7f7a9-ffac-4eec-83e9-5fba6f8073ac",
+      "name": "Route Exceptions vs Approved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2480,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1myynuHi5aokQYSmsW72jD3oPFeh9tiDEXXi8Nv5H2eA",
+          "cachedResultName": "Invoice Details",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1myynuHi5aokQYSmsW72jD3oPFeh9tiDEXXi8Nv5H2eA/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1967740164,
+          "cachedResultName": "Exceptions"
+        },
+        "columns": {
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "invoice_id",
+              "id": "invoice_id",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "status",
+              "id": "status",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "reasons",
+              "id": "reasons",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "supplier_name",
+              "id": "supplier_name",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "invoice_number",
+              "id": "invoice_number",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "order_number",
+              "id": "order_number",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "total_amount",
+              "id": "total_amount",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "sub_total",
+              "id": "sub_total",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "currency",
+              "id": "currency",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "file_hash",
+              "id": "file_hash",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "google_drive_link",
+              "id": "google_drive_link",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "invoice_id": "={{ $json.invoice_id }}",
+            "status": "={{ $json.status }}",
+            "reasons": "={{ $json.exception_summary }}",
+            "supplier_name": "={{ $json.parsed_data.invoice_summary.supplier_name }}",
+            "invoice_number": "={{ $json.parsed_data.invoice_summary.invoice_number }}",
+            "order_number": "={{ $json.parsed_data.invoice_summary.order_number }}",
+            "total_amount": "={{ $json.parsed_data.invoice_summary.total_amount }}",
+            "sub_total": "={{ $json.parsed_data.invoice_summary.subtotal }}",
+            "currency": "={{ $json.parsed_data.invoice_summary.currency }}",
+            "file_hash": "={{ $json.file_hash }}",
+            "google_drive_link": "={{ $json.google_drive_link }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "d86aa0a4-6b99-4558-8f08-3990fa223531",
+      "name": "Log Exception to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        2736,
+        560
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "fpaBT0a2tLsHc0ms",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "gp081947@gmail.com",
+        "subject": "=Invoice Approval Needed: {{ $json.parsed_data.invoice_summary.invoice_number || 'UNKNOWN' }} ({{ $json.exception_summary }})",
+        "message": "=Hi Finance Team,\n\nAn invoice requires review/approval:\n- Status: {{ $json.status }}\n- Reasons: {{ $json.exception_summary }}\n- Supplier: {{ $json.parsed_data.invoice_summary.supplier_name }}\n- Invoice #: {{ $json.parsed_data.invoice_summary.invoice_number }}\n- PO / Order #: {{ $json.parsed_data.invoice_summary.order_number }}\n- Total Amount: {{ $json.parsed_data.invoice_summary.total_amount }} {{ $json.parsed_data.invoice_summary.currency }}\n- File Hash: {{ $json.file_hash }}\n- Archived File: {{ $json.google_drive_link }}\n\nPlease verify and approve or reject.",
+        "options": {}
+      },
+      "id": "42a92490-5a4b-44cf-9711-486ac8333eb4",
+      "name": "Notify Finance Approver",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2656,
+        -144
+      ],
+      "webhookId": "4832ab2a-c5ac-49ab-b88c-c667341d8708",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "pLJR9H6OuK99kkCe",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1myynuHi5aokQYSmsW72jD3oPFeh9tiDEXXi8Nv5H2eA",
+          "cachedResultName": "Invoice Details",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1myynuHi5aokQYSmsW72jD3oPFeh9tiDEXXi8Nv5H2eA/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0",
+          "cachedResultName": "Invoices"
+        },
+        "columns": {
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "invoice_id",
+              "id": "invoice_id",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "status",
+              "id": "status",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "supplier_name",
+              "id": "supplier_name",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "invoice_number",
+              "id": "invoice_number",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "order_number",
+              "id": "order_number",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "invoice_date",
+              "id": "invoice_date",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "subtotal",
+              "id": "subtotal",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "total_amount",
+              "id": "total_amount",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "currency",
+              "id": "currency",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "file_hash",
+              "id": "file_hash",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "google_drive_link",
+              "id": "google_drive_link",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "invoice_id": "={{ $json.invoice_id }}",
+            "status": "={{ $json.status }}",
+            "supplier_name": "={{ $json.parsed_data.invoice_summary.supplier_name }}",
+            "invoice_number": "={{ $json.parsed_data.invoice_summary.invoice_number }}",
+            "order_number": "={{ $json.parsed_data.invoice_summary.order_number }}",
+            "invoice_date": "={{ $json.parsed_data.invoice_summary.invoice_date }}",
+            "subtotal": "={{ $json.parsed_data.invoice_summary.subtotal }}",
+            "total_amount": "={{ $json.parsed_data.invoice_summary.total_amount }}",
+            "currency": "={{ $json.parsed_data.invoice_summary.currency }}",
+            "file_hash": "={{ $json.file_hash }}",
+            "google_drive_link": "={{ $json.google_drive_link }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "b27e34fa-2d88-418f-af9d-c2dcdc0dc600",
+      "name": "Append Approved Invoice",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        2896,
+        48
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "fpaBT0a2tLsHc0ms",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const allItems = $input.all();\nconst allInvoiceLineItems = [];\nfor (const item of allItems) {\n  const parentInvoiceId = item.json.invoice_id;\n  const lineItems = item.json.parsed_data?.invoice_items;\n  if (Array.isArray(lineItems)) {\n    for (const lineItem of lineItems) {\n      allInvoiceLineItems.push({json: {item_id: `${parentInvoiceId}_${lineItem.product_code || 'ITEM'}`,\n        invoice_id: parentInvoiceId, ...lineItem}});\n    }\n  }\n}\nreturn allInvoiceLineItems;"
+      },
+      "id": "f2316454-4efc-40ba-b6a6-570e42d2c8d3",
+      "name": "Prepare Line Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2768,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1myynuHi5aokQYSmsW72jD3oPFeh9tiDEXXi8Nv5H2eA",
+          "cachedResultName": "Invoice Details",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1myynuHi5aokQYSmsW72jD3oPFeh9tiDEXXi8Nv5H2eA/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1756967654,
+          "cachedResultName": "Invoice_Items"
+        },
+        "columns": {
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "item_id",
+              "id": "item_id",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "invoice_id",
+              "id": "invoice_id",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "product_code",
+              "id": "product_code",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "product_name",
+              "id": "product_name",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "quantity",
+              "id": "quantity",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "unit_price",
+              "id": "unit_price",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "line_total",
+              "id": "line_total",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "item_id": "={{ $json.item_id }}",
+            "invoice_id": "={{ $json.invoice_id }}",
+            "product_code": "={{ $json.product_code }}",
+            "product_name": "={{ $json.product_name }}",
+            "quantity": "={{ $json.quantity }}",
+            "unit_price": "={{ $json.unit_price }}",
+            "line_total": "={{ $json.line_total }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "72ae2585-3243-4891-a33e-85ef51cd0123",
+      "name": "Append Line Items",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        3008,
+        320
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "fpaBT0a2tLsHc0ms",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "1661a822-2191-486c-b309-09f19b586c28",
+      "name": "Groq Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        400
+      ],
+      "credentials": {
+        "groqApi": {
+          "id": "LoNDdQhjgXYcwxjl",
+          "name": "Groq account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Split Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Attachments": {
+      "main": [
+        [
+          {
+            "node": "Filter PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter PDF": {
+      "main": [
+        [
+          {
+            "node": "Prepare Audit & Rules Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR.space Extract Text": {
+      "main": [
+        [
+          {
+            "node": "Extract Invoice Data with AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Invoice Data with AI": {
+      "main": [
+        [
+          {
+            "node": "Parse, Clean, and Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse, Clean, and Validate": {
+      "main": [
+        [
+          {
+            "node": "Route Exceptions vs Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Line Items": {
+      "main": [
+        [
+          {
+            "node": "Append Line Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Audit & Rules Config": {
+      "main": [
+        [
+          {
+            "node": "Archive PDF to Drive",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "OCR.space Extract Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Exceptions vs Approved": {
+      "main": [
+        [
+          {
+            "node": "Log Exception to Sheet",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Finance Approver",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append Approved Invoice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare Line Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract Invoice Data with AI",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "tags": []
+}
